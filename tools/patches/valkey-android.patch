@@ -1,0 +1,172 @@
+diff --git a/src/bio.c b/src/bio.c
+index 8c89de7e8..fbedc9fdb 100644
+--- a/src/bio.c
++++ b/src/bio.c
+@@ -367,10 +367,20 @@ void bioDrainWorker(int type) {
+  * Currently the server does this only on crash (for instance on SIGSEGV) in order
+  * to perform a fast memory check without other threads messing with memory. */
+ void bioKillThreads(void) {
++#ifndef __ANDROID__
+     int err;
++#endif
+ 
+     for (bio_worker_data *bwd = bio_workers; bwd != bio_worker_end; ++bwd) {
+         if (pthread_equal(bwd->bio_thread_id, pthread_self())) continue;
++#ifdef __ANDROID__
++        /* Bionic does not implement pthread_cancel(). This path is only used on
++         * crash/forced shutdown, where the process is about to exit anyway. */
++        if (bwd->bio_thread_id) {
++            serverLog(LL_WARNING, "Bio worker thread #%zu left running (pthread_cancel unsupported on Android)",
++                      bioWorkerNum(bwd));
++        }
++#else
+         if (bwd->bio_thread_id && pthread_cancel(bwd->bio_thread_id) == 0) {
+             if ((err = pthread_join(bwd->bio_thread_id, NULL)) != 0) {
+                 serverLog(LL_WARNING, "Bio worker thread #%zu cannot be joined: %s", bioWorkerNum(bwd), strerror(err));
+@@ -378,6 +388,7 @@ void bioKillThreads(void) {
+                 serverLog(LL_WARNING, "Bio worker thread #%zu terminated", bioWorkerNum(bwd));
+             }
+         }
++#endif
+     }
+ }
+ 
+diff --git a/src/debug.c b/src/debug.c
+index a7d424c32..3226ad0cb 100644
+--- a/src/debug.c
++++ b/src/debug.c
+@@ -2344,6 +2344,11 @@ int memtest_test_linux_anonymous_maps(void) {
+ #endif /* HAVE_PROC_MAPS */
+ 
+ static void killMainThread(void) {
++#ifdef __ANDROID__
++    /* Bionic does not implement pthread_cancel(); skip the fast memory test's
++     * attempt to stop the main thread. */
++    UNUSED(server.main_thread_id);
++#else
+     int err;
+     if (pthread_self() != server.main_thread_id && pthread_cancel(server.main_thread_id) == 0) {
+         if ((err = pthread_join(server.main_thread_id, NULL)) != 0) {
+@@ -2352,6 +2357,7 @@ static void killMainThread(void) {
+             serverLog(LL_WARNING, "main thread terminated");
+         }
+     }
++#endif
+ }
+ 
+ /* Kill the running threads (other than current) in an unclean way. This function
+diff --git a/src/io_threads.c b/src/io_threads.c
+index 24b8b3744..b438f69a9 100644
+--- a/src/io_threads.c
++++ b/src/io_threads.c
+@@ -40,6 +40,11 @@ static _Thread_local mpscTicket io_thread_ticket[JOB_PRIORITY_COUNT] = {0};
+ static _Thread_local list *pending_io_responses[JOB_PRIORITY_COUNT] = {NULL, NULL};
+ static pthread_t io_threads[IO_THREADS_MAX_NUM] = {0};
+ static pthread_mutex_t io_threads_mutex[IO_THREADS_MAX_NUM];
++#ifdef __ANDROID__
++/* Bionic does not implement pthread_cancel(). IO threads poll this flag and
++ * return cooperatively instead of being cancelled. */
++static _Atomic int io_thread_shutdown[IO_THREADS_MAX_NUM] = {0};
++#endif
+ static int cur_epoll_thread = 0;
+ // Main -> IO: Shared Queue (Single Producer Multi Consumer) where all IO threads pull jobs from
+ static spmcQueue io_shared_inbox[JOB_PRIORITY_COUNT] = {0};
+@@ -389,8 +394,14 @@ static void *IOThreadMain(void *myid) {
+     int processed = 0;
+     monotime work_start_time = 0;
+     while (1) {
++#ifdef __ANDROID__
++        /* Cancellation point: shutdownIOThread() sets this flag instead of
++         * calling pthread_cancel(), which bionic does not provide. */
++        if (atomic_load_explicit(&io_thread_shutdown[id], memory_order_relaxed)) break;
++#else
+         /* Cancellation point so that pthread_cancel() from main thread is honored. */
+         pthread_testcancel();
++#endif
+         size_t batch_count = 0;
+         monotime prev_work_start_time = work_start_time;
+         work_start_time = getMonotonicUs();
+@@ -453,7 +464,13 @@ static void *IOThreadMain(void *myid) {
+             }
+         }
+     }
++#ifndef __ANDROID__
+     pthread_cleanup_pop(0);
++#else
++    /* Normal return on Android: run the cleanup handler explicitly since there
++     * was no pthread_cancel() to unwind through it. */
++    pthread_cleanup_pop(1);
++#endif
+     return NULL;
+ }
+ 
+@@ -475,6 +492,9 @@ static void createIOThread(int id) {
+     pthread_attr_t attr;
+     serverInitThreadAttribute(&attr);
+ 
++#ifdef __ANDROID__
++    atomic_store_explicit(&io_thread_shutdown[id], 0, memory_order_relaxed);
++#endif
+     int err = pthread_create(&tid, &attr, IOThreadMain, (void *)(long)id);
+     pthread_attr_destroy(&attr);
+     if (err) {
+@@ -491,11 +511,18 @@ static void shutdownIOThread(int id) {
+     if (tid == pthread_self()) return;
+     if (tid == 0) return;
+ 
++#ifdef __ANDROID__
++    /* Set the cooperative stop flag before waking the thread below, otherwise an
++     * inactive thread could re-lock its mutex before observing the flag. */
++    atomic_store_explicit(&io_thread_shutdown[id], 1, memory_order_seq_cst);
++#endif
+     /* Only unlock mutex for inactive threads. Active threads are already unlocked. */
+     if (id >= server.active_io_threads_num) {
+         pthread_mutex_unlock(&io_threads_mutex[id]);
+     }
++#ifndef __ANDROID__
+     pthread_cancel(tid);
++#endif
+ 
+     if ((err = pthread_join(tid, NULL)) != 0) {
+         serverLog(LL_WARNING, "IO thread(tid:%lu) cannot be joined: %s", (unsigned long)tid, strerror(err));
+diff --git a/src/server.c b/src/server.c
+index 9e37c72a1..a447d527e 100644
+--- a/src/server.c
++++ b/src/server.c
+@@ -3025,8 +3025,11 @@ void resetServerStats(void) {
+  * can work reliably (default cancellability type is PTHREAD_CANCEL_DEFERRED).
+  * Needed for pthread_cancel used by the fast memory test used by the crash report. */
+ void makeThreadKillable(void) {
++#ifndef __ANDROID__
++    /* Bionic does not implement POSIX thread cancellation. */
+     pthread_setcancelstate(PTHREAD_CANCEL_ENABLE, NULL);
+     pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS, NULL);
++#endif
+ }
+ 
+ /* Return non-zero if the database is empty  */
+diff --git a/src/setproctitle.c b/src/setproctitle.c
+index bab01fb3c..e27f5ed65 100644
+--- a/src/setproctitle.c
++++ b/src/setproctitle.c
+@@ -190,7 +190,11 @@ static int spt_copyargs(int argc, char *argv[]) {
+  */
+ void spt_init(int argc, char *argv[]) {
+         char **envp = environ;
++#ifdef __ANDROID__
++	char *base, *end, *nul;
++#else
+ 	char *base, *end, *nul, *tmp;
++#endif
+ 	int i, error, envc;
+ 
+ 	if (!(base = argv[0]))
+@@ -232,7 +236,7 @@ void spt_init(int argc, char *argv[]) {
+ 	if (!(SPT.arg0 = strdup(argv[0])))
+ 		goto syerr;
+ 
+-#if defined __linux__
++#if defined __linux__ && !defined __ANDROID__
+ 	if (!(tmp = strdup(program_invocation_name)))
+ 		goto syerr;
+ 
