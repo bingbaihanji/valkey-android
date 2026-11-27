@@ -1,0 +1,25 @@
+*.iml
+.gradle
+/local.properties
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+
+# 本地构建/验证产物
+.tmp/
+.build/
+app/build/
+**/build/
+*.apk
+
+# 上游 Valkey 源码（独立 git 仓库）
+/valkey/
