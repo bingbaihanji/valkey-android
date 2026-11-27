@@ -45,6 +45,7 @@ import com.bingbaihanji.valkey.ui.components.SwitchRow
 fun ConfigScreen(
     factory: ViewModelProvider.Factory,
     onBack: () -> Unit,
+    onOpenAbout: () -> Unit,
 ) {
     val viewModel: ConfigViewModel = viewModel(factory = factory)
     val context = LocalContext.current
@@ -62,6 +63,7 @@ fun ConfigScreen(
                     TextButton(onClick = onBack) { Text("返回") }
                 },
                 actions = {
+                    TextButton(onClick = onOpenAbout) { Text("关于") }
                     TextButton(onClick = { viewModel.resetToDefaults() }) {
                         Text("恢复默认")
                     }

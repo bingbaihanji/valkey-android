@@ -24,22 +24,32 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.navigation.NavHostController
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.bingbaihanji.valkey.container.AppContainer
+import com.bingbaihanji.valkey.ui.about.AboutScreen
 import com.bingbaihanji.valkey.ui.config.ConfigScreen
-import com.bingbaihanji.valkey.ui.data.DataPlaceholderScreen
+import com.bingbaihanji.valkey.ui.data.DataScreen
+import com.bingbaihanji.valkey.ui.detail.KeyDetailScreen
 import com.bingbaihanji.valkey.ui.logs.LogScreen
 import com.bingbaihanji.valkey.ui.server.ServerScreen
+import com.bingbaihanji.valkey.util.KeyRouteCodec
 
 object Routes {
     const val SERVER = "server"
     const val DATA = "data"
     const val LOGS = "logs"
     const val CONFIG = "config"
+    const val ABOUT = "about"
+    const val KEY_DETAIL = "key/{db}/{key}"
 }
+
+fun keyDetailRoute(db: Int, key: String): String =
+    "key/$db/${KeyRouteCodec.encode(key)}"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -83,13 +93,40 @@ fun ValkeyApp(container: AppContainer) {
                 )
             }
             composable(Routes.DATA) {
-                DataPlaceholderScreen(onOpenServer = { navController.navigateToTab(Routes.SERVER) })
+                DataScreen(
+                    container = container,
+                    factory = factory,
+                    onOpenServer = { navController.navigateToTab(Routes.SERVER) },
+                    onOpenKey = { db, key ->
+                        navController.navigate(keyDetailRoute(db, key))
+                    },
+                )
+            }
+            composable(
+                route = Routes.KEY_DETAIL,
+                arguments = listOf(
+                    navArgument("db") { type = NavType.IntType },
+                    navArgument("key") { type = NavType.StringType },
+                ),
+            ) { entry ->
+                val db = entry.arguments?.getInt("db") ?: 0
+                val encoded = entry.arguments?.getString("key") ?: ""
+                KeyDetailScreen(
+                    container = container,
+                    db = db,
+                    key = KeyRouteCodec.decode(encoded),
+                    onBack = { navController.popBackStack() },
+                )
             }
             composable(Routes.CONFIG) {
                 ConfigScreen(
                     factory = factory,
                     onBack = { navController.popBackStack() },
+                    onOpenAbout = { navController.navigate(Routes.ABOUT) },
                 )
+            }
+            composable(Routes.ABOUT) {
+                AboutScreen(onBack = { navController.popBackStack() })
             }
             composable(Routes.LOGS) {
                 LogScreen(container = container)

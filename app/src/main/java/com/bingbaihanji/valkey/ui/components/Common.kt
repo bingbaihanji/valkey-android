@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.bingbaihanji.valkey.data.model.KeyType
 import com.bingbaihanji.valkey.server.ServerPhase
 
 @Composable
@@ -224,5 +225,26 @@ fun SwitchRow(
             }
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+fun TypeBadge(type: KeyType) {
+    val color = when (type) {
+        KeyType.STRING -> Color(0xFF2E7D32)
+        KeyType.HASH -> Color(0xFF1565C0)
+        KeyType.LIST -> Color(0xFF6A1B9A)
+        KeyType.SET -> Color(0xFFAD1457)
+        KeyType.ZSET -> Color(0xFFEF6C00)
+        KeyType.STREAM -> Color(0xFF00838F)
+        KeyType.NONE, KeyType.OTHER -> Color(0xFF616161)
+    }
+    Surface(color = color.copy(alpha = 0.14f), shape = RoundedCornerShape(50)) {
+        Text(
+            text = type.label,
+            color = color,
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+        )
     }
 }
