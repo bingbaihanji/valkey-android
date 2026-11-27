@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.time.Instant
+import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
@@ -13,6 +14,7 @@ class LogStore(logDir: File) {
     private val lock = Any()
     private val logFile = File(logDir, "valkey.log").apply { parentFile?.mkdirs() }
     private val fileTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+    private val fileLineRegex = Regex("^\\[(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2})\\] (.*)$")
 
     private val _lines = MutableStateFlow<List<LogLine>>(emptyList())
     val lines: StateFlow<List<LogLine>> = _lines.asStateFlow()
@@ -45,8 +47,22 @@ class LogStore(logDir: File) {
         if (!logFile.exists()) return
         runCatching {
             val tail = logFile.readLines().takeLast(300)
-            _lines.value = tail.map { LogLine(System.currentTimeMillis(), it) }
+            _lines.value = tail.map(::parseFileLine)
         }
+    }
+
+    private fun parseFileLine(raw: String): LogLine {
+        val match = fileLineRegex.matchEntire(raw)
+        if (match != null) {
+            val timestamp = runCatching {
+                LocalDateTime.parse(match.groupValues[1], fileTimeFormatter)
+                    .atZone(ZoneId.systemDefault())
+                    .toInstant()
+                    .toEpochMilli()
+            }.getOrDefault(System.currentTimeMillis())
+            return LogLine(timestamp, match.groupValues[2])
+        }
+        return LogLine(System.currentTimeMillis(), raw)
     }
 
     private fun appendToFile(line: LogLine) {

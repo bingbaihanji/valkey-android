@@ -292,7 +292,7 @@ fi
 
 NDK_DIR="${ANDROID_NDK_HOME:-}"
 if [[ -z "$NDK_DIR" ]]; then
-    NDK_DIR="$(ls -d "$SDK_DIR/ndk/"* 2>/dev/null | sort -V | tail -1)"
+    NDK_DIR="$(find "$SDK_DIR/ndk" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -1)"
 fi
 if [[ -z "$NDK_DIR" || ! -d "$NDK_DIR" ]]; then
     echo "错误：未找到 NDK，请设置 ANDROID_NDK_HOME" >&2
@@ -960,6 +960,8 @@ object ValkeyConfigGenerator {
             appendLine("daemonize no")
             appendLine("supervised no")
             appendLine("always-show-logo no")
+            // Android/ARM64 内核可能触发 Valkey 的 COW 检查并拒绝启动；官方建议用该配置放行
+            appendLine("ignore-warnings ARM64-COW-BUG")
             appendLine("timeout ${config.timeoutSeconds}")
             appendLine("tcp-keepalive ${config.tcpKeepAlive}")
             appendLine("maxmemory ${if (config.maxMemoryMb == 0) "0" else "${config.maxMemoryMb}mb"}")
@@ -1122,6 +1124,8 @@ class ValkeyClient {
                 minIdle = 0
                 blockWhenExhausted = true
                 setMaxWait(java.time.Duration.ofSeconds(2))
+                // Android 没有 java.lang.management，必须关闭 commons-pool2 的 JMX 注册
+                jmxEnabled = false
             }
             pool = JedisPool(
                 poolConfig,
@@ -1143,7 +1147,7 @@ class ValkeyClient {
     }
 
     suspend fun ping(): Boolean =
-        runCatching { execute { it.ping() } }.getOrDefault(false)
+        runCatching { execute { it.ping() == "PONG" } }.getOrDefault(false)
 
     suspend fun info(): Map<String, String> =
         runCatching { parseInfo(execute { it.info() }) }.getOrDefault(emptyMap())
@@ -1396,13 +1400,14 @@ class ValkeyServerManager(
             return Result.failure(IllegalStateException("Valkey 启动失败"))
         }
 
+        val newPid = readPidFile()
         _state.value = ServerState(
             ServerPhase.RUNNING,
-            pid = newProcess.pid(),
+            pid = newPid,
             startedAtMillis = System.currentTimeMillis(),
             restartAttempt = attempt,
         )
-        logStore.appendSystem("服务已启动，pid=${newProcess.pid()}")
+        logStore.appendSystem("服务已启动，pid=${newPid ?: "unknown"}")
         startMonitor()
         return Result.success(Unit)
     }
@@ -1586,6 +1591,9 @@ class ValkeyServerManager(
         val pid = snapshot.pid ?: return false
         return File("/proc/$pid").exists()
     }
+
+    private fun readPidFile(): Long? =
+        runCatching { pidFile.readText().trim().toLongOrNull() }.getOrNull()
 
     private fun readProcCmdline(pid: Long): String? {
         val file = File("/proc/$pid/cmdline")
@@ -1811,24 +1819,24 @@ class ValkeyService : Service() {
         startForegroundNow(buildNotification(manager.state.value))
 
         when (intent?.action) {
-            ACTION_START -> scope.launch {
+            ACTION_START -> scope.launch(Dispatchers.IO) {
                 settings.setWantRunning(true)
                 manager.start()
             }
 
-            ACTION_STOP -> scope.launch {
+            ACTION_STOP -> scope.launch(Dispatchers.IO) {
                 settings.setWantRunning(false)
                 manager.stop()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
 
-            ACTION_RESTART -> scope.launch {
+            ACTION_RESTART -> scope.launch(Dispatchers.IO) {
                 settings.setWantRunning(true)
                 manager.restart()
             }
 
-            else -> scope.launch {
+            else -> scope.launch(Dispatchers.IO) {
                 if (settings.isWantRunning()) {
                     manager.start()
                 } else {
@@ -2236,7 +2244,8 @@ class ServerViewModel(private val container: AppContainer) : ViewModel() {
     val events: SharedFlow<String> = _events.asSharedFlow()
 
     init {
-        viewModelScope.launch {
+        // 文件/网络探测不能跑在主线程
+        viewModelScope.launch(Dispatchers.IO) {
             // 冷启动发现孤儿进程：接管后立即拉起前台服务，保证通知与唤醒锁生效
             val adopted = manager.discoverAdopted()
             if (adopted) {
@@ -2717,7 +2726,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.weight
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
@@ -2980,9 +2988,10 @@ data class ServerState(
 在 `startLocked()` 成功分支中，把：
 
 ```kotlin
+        val newPid = readPidFile()
         _state.value = ServerState(
             ServerPhase.RUNNING,
-            pid = newProcess.pid(),
+            pid = newPid,
             startedAtMillis = System.currentTimeMillis(),
             restartAttempt = attempt,
         )
@@ -2991,9 +3000,10 @@ data class ServerState(
 改为：
 
 ```kotlin
+        val newPid = readPidFile()
         _state.value = ServerState(
             ServerPhase.RUNNING,
-            pid = newProcess.pid(),
+            pid = newPid,
             startedAtMillis = System.currentTimeMillis(),
             restartAttempt = attempt,
             appliedConfig = config,
@@ -3701,7 +3711,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -3975,4 +3985,15 @@ git commit -m "添加实时日志页并完成真机启动验收"
 | MIUI 杀掉进程 | 引导电池白名单、自启动、锁定任务；必要时增加前台服务心跳/重启 |
 | 进程启动超时 | 查看日志页与 `files/logs/valkey.log`；确认端口未被占用、密码无非法字符 |
 | Jedis 依赖/API 不兼容 | `javap` 检查构造器；或降级到 5.1.x；必要时改为最小 RESP 客户端（计划 B 前再评估） |
+
+## 实现偏差记录（执行期间已修正）
+
+1. **NDK 自动发现**：`$SDK_DIR/ndk` 下存在 `android-ndk-r29-windows.zip`，旧 `ls -d` 会误选；已改为 `find ... -type d`，无需手动设置 `ANDROID_NDK_HOME`。
+2. **前台服务线程**：`onStartCommand` 的 START/STOP/RESTART/恢复分支改为 `scope.launch(Dispatchers.IO)`；`ServerViewModel` 冷启动接管探测也切到 IO，避免 `Socket.connect`/`ProcessBuilder` 在主线程执行。
+3. **Jedis PING 类型**：`ping()` 返回 `String`，已改为 `execute { it.ping() == "PONG" }` 再 `getOrDefault(false)`。
+4. **PID 获取**：Kotlin 编译期无法解析 Android stub 的 `Process.pid()`，改为 waitReady 后读取 Valkey 写出的 pidfile（新增 `readPidFile()`）；接管路径同样使用 pidfile。
+5. **历史日志**：`LogStore.loadTail()` 解析文件行前缀 `[yyyy-MM-dd HH:mm:ss]` 并剥离，避免重启后时间戳错误与重复显示。
+6. **DataStore 容错**：`SettingsRepository.isWantRunning()` 使用 `runCatching`，读取异常时返回 false，不崩溃前台服务。
+7. **构建脚本可重现**：每次构建前 `rm -rf` CMake 目录；`valkey-build-info.txt` 的 commit/describe 取自构建 worktree `$SRC_DIR` 而非源仓库 HEAD。
+8. **Kotlin 插件**：根 `build.gradle.kts` 增加 `alias(libs.plugins.kotlin.android) apply false`，解决插件已在 classpath 但版本未知的解析错误。
 

@@ -28,6 +28,8 @@ object ValkeyConfigGenerator {
             appendLine("daemonize no")
             appendLine("supervised no")
             appendLine("always-show-logo no")
+            // Android/ARM64 内核可能触发 Valkey 的 COW 检查并拒绝启动；官方建议用该配置放行
+            appendLine("ignore-warnings ARM64-COW-BUG")
             appendLine("timeout ${config.timeoutSeconds}")
             appendLine("tcp-keepalive ${config.tcpKeepAlive}")
             appendLine("maxmemory ${if (config.maxMemoryMb == 0) "0" else "${config.maxMemoryMb}mb"}")

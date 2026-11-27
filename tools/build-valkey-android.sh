@@ -75,6 +75,8 @@ git -C "$VALKEY_REPO" worktree add --detach "$SRC_DIR" "${VALKEY_COMMIT:-HEAD}"
 git -C "$SRC_DIR" apply --whitespace=nowarn "$PATCH_FILE"
 echo "已应用补丁：$PATCH_FILE"
 
+# 清理旧 CMake 缓存，保证切换 ABI/commit/工具链后不会复用过期配置
+rm -rf "$CMAKE_BUILD_DIR"
 mkdir -p "$CMAKE_BUILD_DIR"
 "$CMAKE_BIN" -S "$SRC_DIR" -B "$CMAKE_BUILD_DIR" -G Ninja \
     -DCMAKE_MAKE_PROGRAM="$NINJA_BIN" \
@@ -93,8 +95,8 @@ cp "$CMAKE_BUILD_DIR/bin/valkey-server" "$JNI_DIR/libvalkey-server.so"
 chmod 644 "$JNI_DIR/libvalkey-server.so"
 
 cp "$VALKEY_REPO/COPYING" "$ASSET_DIR/licenses/VALKEY-COPYING"
-VALKEY_COMMIT_ID="$(git -C "$VALKEY_REPO" rev-parse --short HEAD)"
-VALKEY_DESCRIBE="$(git -C "$VALKEY_REPO" describe --tags --always 2>/dev/null || echo unknown)"
+VALKEY_COMMIT_ID="$(git -C "$SRC_DIR" rev-parse --short HEAD)"
+VALKEY_DESCRIBE="$(git -C "$SRC_DIR" describe --tags --always 2>/dev/null || echo unknown)"
 {
     echo "valkey_commit=$VALKEY_COMMIT_ID"
     echo "valkey_describe=$VALKEY_DESCRIBE"

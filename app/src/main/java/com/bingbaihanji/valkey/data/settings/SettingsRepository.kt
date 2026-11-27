@@ -50,8 +50,9 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.wantRunning] = value }
     }
 
-    suspend fun isWantRunning(): Boolean =
+    suspend fun isWantRunning(): Boolean = runCatching {
         context.dataStore.data.first()[Keys.wantRunning] ?: false
+    }.getOrDefault(false)
 
     private fun Preferences.toServerConfig(): ServerConfig {
         val defaults = ServerConfig()
