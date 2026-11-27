@@ -56,10 +56,17 @@ class ConfigViewModel(private val container: AppContainer) : ViewModel() {
                 settings.update { value }
             }.onSuccess {
                 if (restart && manager.state.value.phase == ServerPhase.RUNNING) {
-                    context.startService(
-                        Intent(context, ValkeyService::class.java)
-                            .setAction(ValkeyService.ACTION_RESTART),
-                    )
+                    val dispatchError = runCatching {
+                        context.startService(
+                            Intent(context, ValkeyService::class.java)
+                                .setAction(ValkeyService.ACTION_RESTART),
+                        )
+                    }.exceptionOrNull()
+                    if (dispatchError != null) {
+                        _errors.value = listOf("重启服务失败：${dispatchError.message}")
+                        _saving.value = false
+                        return@launch
+                    }
                 }
                 onSaved()
             }.onFailure { error ->

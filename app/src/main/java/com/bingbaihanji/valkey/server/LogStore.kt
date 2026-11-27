@@ -19,9 +19,8 @@ class LogStore(logDir: File) {
     private val _lines = MutableStateFlow<List<LogLine>>(emptyList())
     val lines: StateFlow<List<LogLine>> = _lines.asStateFlow()
 
-    init {
-        loadTail()
-    }
+    @Volatile
+    private var tailLoaded = false
 
     fun append(raw: String) {
         val line = LogLine(System.currentTimeMillis(), raw.trimEnd())
@@ -43,11 +42,18 @@ class LogStore(logDir: File) {
         }
     }
 
-    private fun loadTail() {
-        if (!logFile.exists()) return
-        runCatching {
-            val tail = logFile.readLines().takeLast(300)
-            _lines.value = tail.map(::parseFileLine)
+    /**
+     * 由后台线程调用；不在 Application 主线程同步读取历史日志。
+     */
+    fun loadTail() {
+        synchronized(lock) {
+            if (tailLoaded) return
+            tailLoaded = true
+            if (!logFile.exists()) return
+            runCatching {
+                val tail = logFile.readLines().takeLast(300).map(::parseFileLine)
+                _lines.value = (tail + _lines.value).takeLast(MAX_MEMORY_LINES)
+            }
         }
     }
 

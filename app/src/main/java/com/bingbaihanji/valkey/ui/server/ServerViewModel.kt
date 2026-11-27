@@ -37,7 +37,7 @@ class ServerViewModel(private val container: AppContainer) : ViewModel() {
         ServerConfig(),
     )
 
-    private val _addresses = MutableStateFlow(NetworkUtils.lanAddresses())
+    private val _addresses = MutableStateFlow<List<String>>(emptyList())
     val addresses: StateFlow<List<String>> = _addresses.asStateFlow()
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
@@ -46,6 +46,7 @@ class ServerViewModel(private val container: AppContainer) : ViewModel() {
     init {
         // 文件/网络探测不能跑在主线程
         viewModelScope.launch(Dispatchers.IO) {
+            _addresses.value = NetworkUtils.lanAddresses()
             // 冷启动发现孤儿进程：接管后立即拉起前台服务，保证通知与唤醒锁生效
             val adopted = manager.discoverAdopted()
             if (adopted) {

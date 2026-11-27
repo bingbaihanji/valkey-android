@@ -32,6 +32,11 @@ class ValkeyClient {
                 minIdle = 0
                 blockWhenExhausted = true
                 setMaxWait(java.time.Duration.ofSeconds(2))
+                // 失效连接检测：服务端空闲超时断开连接后，避免 watchdog 连续复用坏连接
+                testOnBorrow = true
+                testWhileIdle = true
+                timeBetweenEvictionRuns = java.time.Duration.ofSeconds(30)
+                minEvictableIdleTime = java.time.Duration.ofSeconds(60)
                 // Android 没有 java.lang.management，必须关闭 commons-pool2 的 JMX 注册
                 jmxEnabled = false
             }

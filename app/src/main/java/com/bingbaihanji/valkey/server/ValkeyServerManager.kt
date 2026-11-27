@@ -13,6 +13,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -51,6 +52,8 @@ class ValkeyServerManager(
         get() = File(filesDir, "valkey.pid")
     private val binaryFile: File
         get() = File(appContext.applicationInfo.nativeLibraryDir, "libvalkey-server.so")
+    private val activeConfigStore: ActiveConfigStore
+        get() = ActiveConfigStore(File(filesDir, "active-config.json"))
 
     private var process: Process? = null
     private var logReaderJob: Job? = null
@@ -60,6 +63,11 @@ class ValkeyServerManager(
     @Volatile
     private var stopRequested = false
 
+    init {
+        // 历史日志最多 5MB，不能在 Application 主线程同步读取
+        scope.launch { logStore.loadTail() }
+    }
+
     suspend fun start(): Result<Unit> = mutex.withLock {
         startLocked(settings.current(), attempt = 0)
     }
@@ -68,64 +76,79 @@ class ValkeyServerManager(
         stopRequested = true
         monitorJob?.cancel()
         restartJob?.cancel()
-        return mutex.withLock {
-            try {
-                val snapshot = _state.value
-                if (snapshot.phase == ServerPhase.STOPPED) {
-                    pidFile.delete()
-                    return@withLock Result.success(Unit)
-                }
-                _state.value = snapshot.copy(phase = ServerPhase.STOPPING, errorMessage = null)
-                logStore.appendSystem("正在停止服务…")
-                client.reconfigure(settings.current())
-                client.shutdown()
-
-                val current = process
-                if (current != null) {
-                    waitForExit(current, 5000)
-                    if (current.isAlive) current.destroy()
-                    if (current.isAlive) {
-                        delay(2000)
-                        current.destroyForcibly()
-                    }
-                } else {
-                    val pid = snapshot.pid
-                    if (pid != null) {
-                        waitForPidExit(pid, 5000)
-                        if (File("/proc/$pid").exists()) killPid(pid)
-                    }
-                }
-
-                process = null
-                logReaderJob?.cancel()
-                logReaderJob = null
-                pidFile.delete()
-                _metrics.value = null
-                _state.value = ServerState(ServerPhase.STOPPED)
-                logStore.appendSystem("服务已停止")
-                Result.success(Unit)
-            } catch (error: Exception) {
-                logStore.appendSystem("停止服务失败：${error.message}")
-                _state.value = ServerState(
-                    ServerPhase.ERROR,
-                    errorMessage = "停止服务失败：${error.message}",
-                )
-                Result.failure(error)
-            }
-        }
+        return mutex.withLock { stopLocked() }
     }
 
     suspend fun restart(): Result<Unit> {
-        stop()
-        return start()
+        stopRequested = true
+        monitorJob?.cancel()
+        restartJob?.cancel()
+        return mutex.withLock {
+            val stopped = stopLocked()
+            if (stopped.isFailure) {
+                stopped
+            } else {
+                stopRequested = false
+                startLocked(settings.current(), attempt = 0)
+            }
+        }
     }
 
     suspend fun discoverAdopted(): Boolean = mutex.withLock {
         if (_state.value.phase != ServerPhase.STOPPED) return@withLock _state.value.isRunning
         if (!pidFile.exists()) return@withLock false
-        val config = settings.current()
-        client.reconfigure(config)
-        adoptLocked(config, attempt = 0)
+        adoptLocked(settings.current(), attempt = 0)
+    }
+
+    private suspend fun stopLocked(): Result<Unit> {
+        return try {
+            val snapshot = _state.value
+            if (snapshot.phase == ServerPhase.STOPPED) {
+                pidFile.delete()
+                activeConfigStore.clear()
+                return Result.success(Unit)
+            }
+            _state.value = snapshot.copy(phase = ServerPhase.STOPPING, errorMessage = null)
+            logStore.appendSystem("正在停止服务…")
+
+            // 使用实际生效的配置（可能是旧端口/旧密码），避免「仅保存未重启」时 SHUTDOWN 失败
+            val activeConfig = snapshot.appliedConfig ?: activeConfigStore.load() ?: settings.current()
+            client.reconfigure(activeConfig)
+            client.shutdown()
+
+            val current = process
+            if (current != null) {
+                waitForExit(current, 10_000)
+                if (current.isAlive) current.destroy()
+                if (current.isAlive) {
+                    delay(3000)
+                    current.destroyForcibly()
+                }
+            } else {
+                val pid = snapshot.pid
+                if (pid != null) {
+                    waitForPidExit(pid, 10_000)
+                    if (File("/proc/$pid").exists()) killPid(pid)
+                }
+            }
+
+            process = null
+            logReaderJob?.cancel()
+            logReaderJob = null
+            pidFile.delete()
+            activeConfigStore.clear()
+            _metrics.value = null
+            _state.value = ServerState(ServerPhase.STOPPED)
+            logStore.appendSystem("服务已停止")
+            Result.success(Unit)
+        } catch (error: Exception) {
+            logStore.appendSystem("停止服务失败：${error.message}")
+            _state.value = ServerState(
+                ServerPhase.ERROR,
+                errorMessage = "停止服务失败：${error.message}",
+            )
+            Result.failure(error)
+        }
     }
 
     private suspend fun startLocked(config: ServerConfig, attempt: Int): Result<Unit> {
@@ -150,6 +173,22 @@ class ValkeyServerManager(
         client.reconfigure(config)
 
         if (adoptLocked(config, attempt)) return Result.success(Unit)
+
+        // 如果 pidfile 仍指向存活的 Valkey 进程但无法连接，绝不能再启动第二个实例
+        val orphanPid = readPidFile()?.takeIf { pid ->
+            File("/proc/$pid").exists() &&
+                readProcCmdline(pid)?.contains("valkey-server") == true
+        }
+        if (orphanPid != null) {
+            if (_state.value.phase != ServerPhase.ERROR) {
+                _state.value = ServerState(
+                    ServerPhase.ERROR,
+                    pid = orphanPid,
+                    errorMessage = "检测到无法连接的 Valkey 进程（pid=$orphanPid），请核对配置或清理该进程",
+                )
+            }
+            return Result.failure(IllegalStateException("存在无法连接的 Valkey 进程"))
+        }
 
         if (isPortInUse(config.port)) {
             val message = "端口 ${config.port} 已被占用，请修改端口后重试"
@@ -180,8 +219,13 @@ class ValkeyServerManager(
         startLogReader(newProcess)
 
         if (!waitUntilReady(newProcess)) {
+            val stoppedByUser = stopRequested
             newProcess.destroyForcibly()
             process = null
+            if (stoppedByUser) {
+                _state.value = ServerState(ServerPhase.STOPPED)
+                return Result.failure(IllegalStateException("启动过程已被停止"))
+            }
             val tail = logStore.lines.value.takeLast(8).joinToString(" | ") { it.text }
             if (tail.isNotBlank()) logStore.appendSystem("启动失败，最近日志：$tail")
             _state.value = ServerState(
@@ -193,6 +237,7 @@ class ValkeyServerManager(
         }
 
         val newPid = readPidFile()
+        activeConfigStore.save(config)
         _state.value = ServerState(
             ServerPhase.RUNNING,
             pid = newPid,
@@ -222,21 +267,45 @@ class ValkeyServerManager(
             pidFile.delete()
             return false
         }
-        if (!client.ping()) {
-            logStore.appendSystem("发现残留 Valkey 进程但无法连接，清理 pid=$pid")
-            killPid(pid)
-            pidFile.delete()
+
+        // 优先使用上次实际生效的配置；再尝试当前设置与无密码，避免「仅保存未重启」误判
+        val candidates = buildList {
+            activeConfigStore.load()?.let { add(it) }
+            add(config)
+            if (config.hasPassword) add(config.copy(password = ""))
+        }.distinctBy { it.port to it.password }
+
+        var adoptedConfig: ServerConfig? = null
+        for (candidate in candidates) {
+            client.reconfigure(candidate)
+            if (client.ping()) {
+                adoptedConfig = candidate
+                break
+            }
+        }
+
+        if (adoptedConfig == null) {
+            // 进程仍然存活但无法连接：保留 pidfile 与进程，等待用户核对配置后手动处理
+            val message = "检测到正在运行的 Valkey 进程（pid=$pid），但无法使用当前或上次生效配置连接。" +
+                "已保留该进程，避免丢失数据；请核对端口/密码后重试。"
+            logStore.appendSystem(message)
+            _state.value = ServerState(
+                ServerPhase.ERROR,
+                pid = pid,
+                errorMessage = message,
+            )
             return false
         }
 
         process = null
+        activeConfigStore.save(adoptedConfig)
         _state.value = ServerState(
             ServerPhase.RUNNING,
             pid = pid,
             startedAtMillis = null,
             adopted = true,
             restartAttempt = attempt,
-            appliedConfig = config,
+            appliedConfig = adoptedConfig,
         )
         logStore.appendSystem("已接管正在运行的 Valkey 进程，pid=$pid")
         startMonitor()
@@ -300,11 +369,12 @@ class ValkeyServerManager(
             totalKeys = totalKeys,
             version = info["valkey_version"] ?: info["redis_version"] ?: "unknown",
         )
-        val snapshot = _state.value
-        if (snapshot.startedAtMillis == null && uptime > 0) {
-            _state.value = snapshot.copy(
-                startedAtMillis = System.currentTimeMillis() - uptime * 1000,
-            )
+        _state.update { snapshot ->
+            if (snapshot.startedAtMillis == null && uptime > 0 && snapshot.phase == ServerPhase.RUNNING) {
+                snapshot.copy(startedAtMillis = System.currentTimeMillis() - uptime * 1000)
+            } else {
+                snapshot
+            }
         }
     }
 
@@ -337,8 +407,12 @@ class ValkeyServerManager(
                     logStore.appendSystem("自动重启成功")
                     scope.launch {
                         delay(60_000)
-                        if (_state.value.phase == ServerPhase.RUNNING) {
-                            _state.value = _state.value.copy(restartAttempt = 0)
+                        _state.update { snapshot ->
+                            if (snapshot.phase == ServerPhase.RUNNING) {
+                                snapshot.copy(restartAttempt = 0)
+                            } else {
+                                snapshot
+                            }
                         }
                     }
                     return@launch
@@ -358,6 +432,7 @@ class ValkeyServerManager(
     private suspend fun waitUntilReady(target: Process): Boolean {
         val deadline = System.currentTimeMillis() + START_TIMEOUT_MS
         while (System.currentTimeMillis() < deadline) {
+            if (stopRequested) return false
             if (!target.isAlive) return false
             if (client.ping()) return true
             delay(500)

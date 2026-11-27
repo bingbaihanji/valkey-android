@@ -135,8 +135,10 @@ class ValkeyService : Service() {
     }
 
     private fun buildNotification(state: ServerState): Notification {
-        val address = NetworkUtils.primaryAddress()
-        val port = state.appliedConfig?.port ?: currentConfig.port
+        val effectiveConfig = state.appliedConfig ?: currentConfig
+        val allowLan = effectiveConfig.allowLan
+        val address = if (allowLan) NetworkUtils.primaryAddress() else "127.0.0.1"
+        val port = effectiveConfig.port
         val title = when (state.phase) {
             ServerPhase.STOPPED -> "Valkey 已停止"
             ServerPhase.STARTING -> "Valkey 正在启动"
@@ -146,7 +148,8 @@ class ValkeyService : Service() {
             ServerPhase.ERROR -> "Valkey 服务异常"
         }
         val text = state.errorMessage ?: when (state.phase) {
-            ServerPhase.RUNNING -> "局域网设备可连接，点击打开 App"
+            ServerPhase.RUNNING ->
+                if (allowLan) "局域网设备可连接，点击打开 App" else "仅本机可连接，点击打开 App"
             ServerPhase.ERROR -> "点击查看日志"
             else -> "正在处理…"
         }
