@@ -23,3 +23,4 @@ app/build/
 
 # 上游 Valkey 源码（独立 git 仓库）
 /valkey/
+.idea/
