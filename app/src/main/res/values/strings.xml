@@ -1,3 +1,5 @@
 <resources>
-    <string name="app_name">valkey</string>
+    <string name="app_name">Valkey 服务器</string>
+    <string name="notification_channel_name">Valkey 服务</string>
+    <string name="notification_channel_description">保持本机 Valkey 缓存在后台运行</string>
 </resources>
