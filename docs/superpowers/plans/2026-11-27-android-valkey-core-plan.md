@@ -3997,3 +3997,13 @@ git commit -m "添加实时日志页并完成真机启动验收"
 7. **构建脚本可重现**：每次构建前 `rm -rf` CMake 目录；`valkey-build-info.txt` 的 commit/describe 取自构建 worktree `$SRC_DIR` 而非源仓库 HEAD。
 8. **Kotlin 插件**：根 `build.gradle.kts` 增加 `alias(libs.plugins.kotlin.android) apply false`，解决插件已在 classpath 但版本未知的解析错误。
 
+## 真机验收记录（2026-11-27，小米 10 / Android 12 / API 31）
+
+- `:app:assembleDebug` 成功，APK 35MB，内含 `lib/arm64-v8a/libvalkey-server.so`（3,681,592 字节）。
+- App 内启动成功：进程 `libvalkey-server.so` 以 App UID 运行，监听 `0.0.0.0:6379`，pidfile 写入正确；`INFO` 的 `executable` 指向 `/data/app/.../lib/arm64/libvalkey-server.so`，确认 nativeLibraryDir 执行路径可行。
+- 通过 adb forward 验证 `PING/SET/GET/DBSIZE/INFO` 正常；RDB 重启后 `GET android:check` 仍为 `ok`。
+- Home 后台 15 秒后仍可 PING；外部 `SHUTDOWN` 后 watchdog 在 12 秒内自动重启并加载 RDB。
+- 配置页把端口改为 6380 并「保存并重启」后生效；密码 `test123` 生效（无密码返回 `NOAUTH`，AUTH 后 PONG）；随后恢复 6379 与空密码。
+- 日志页实时显示 Valkey 输出；配置页完整渲染；停止按钮清理进程与 pidfile。
+- Android 兼容修复：commons-pool2 必须 `jmxEnabled=false`（Android 无 `java.lang.management`）；生成配置必须包含 `ignore-warnings ARM64-COW-BUG`（否则 ARM64 内核告警导致服务主动退出）。
+
