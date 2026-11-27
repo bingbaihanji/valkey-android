@@ -3970,7 +3970,7 @@ git commit -m "添加实时日志页并完成真机启动验收"
 
 | 风险 | 回退方案 |
 |---|---|
-| App 内 exec 失败（Permission denied / ENOEXEC） | 确认 `extractNativeLibs=true`、`useLegacyPackaging=true`；检查 APK 是否解压到 nativeLibraryDir；仍失败则改用「将二进制作为 asset 拷贝到 APK 安装后的 lib 目录」不可行时，需要重新设计进程方案 |
+| App 内 exec 失败（Permission denied / ENOEXEC） | 确认 `extractNativeLibs=true`、`useLegacyPackaging=true`；检查 APK 是否解压到 nativeLibraryDir；若仍失败，保留 logcat 与 `ls -lZ` 输出并暂停后续任务，重新评估执行方案（不要跳过该验证继续开发） |
 | API 31 不识别 `specialUse` 类型 | 改用 `dataSync` 并测试；或在 manifest 中使用无类型声明（仅 targetSdk 34+ 需要类型） |
 | MIUI 杀掉进程 | 引导电池白名单、自启动、锁定任务；必要时增加前台服务心跳/重启 |
 | 进程启动超时 | 查看日志页与 `files/logs/valkey.log`；确认端口未被占用、密码无非法字符 |
