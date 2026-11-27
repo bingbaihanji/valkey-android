@@ -4015,4 +4015,5 @@ git commit -m "添加实时日志页并完成真机启动验收"
 - 配置页把端口改为 6380 并「保存并重启」后生效；密码 `test123` 生效（无密码返回 `NOAUTH`，AUTH 后 PONG）；随后恢复 6379 与空密码。
 - 日志页实时显示 Valkey 输出；配置页完整渲染；停止按钮清理进程与 pidfile。
 - Android 兼容修复：commons-pool2 必须 `jmxEnabled=false`（Android 无 `java.lang.management`）；生成配置必须包含 `ignore-warnings ARM64-COW-BUG`（否则 ARM64 内核告警导致服务主动退出）。
+- 硬化验证：服务运行在 6379 时把配置改为 6380 并选「仅保存」，首页出现待生效提示且连接信息仍显示 6379；随后停止服务：日志显示用旧配置成功 SHUTDOWN、`Saving the final RDB snapshot`、pidfile 与 active-config.json 均清理。再次启动按新配置监听 6380；恢复 6379 后 PING 正常。
 

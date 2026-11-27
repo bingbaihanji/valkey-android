@@ -1132,5 +1132,8 @@ git commit -m "添加数据浏览与 CRUD 实现计划"
   - Set：SCARD 2，添加成员 `gamma` 后外部 `SMEMBERS` 包含 alpha/beta/gamma。
   - ZSet：ZCARD 2，memberA/1.5、memberB/2.5 正确展示；添加 memberC/3.5 后外部 `ZRANGE` 包含 memberC。
 - 新建键：弹层默认 String，填入 `ui:new`/`hello-new` 创建成功，外部 `GET` 返回 `hello-new`，并自动进入详情页。
+- TTL：详情页「设置过期」选择 60 秒后外部 `TTL` 返回 57~31，界面显示「1分钟」。
+- 重命名：demo:set → demo:set2 成功，外部 `EXISTS demo:set2=1 / demo:set=0`，标题同步更新。
+- 删除：删除 demo:set2 后外部 `EXISTS=0`，返回数据页并自动刷新（6→5 个键）。
 - 关于页：显示 App 版本 1.0、Valkey commit b8d6a54e7、BSD-3-Clause 许可证全文（可选中复制）。
-- 说明：Hash 的 UI 添加字段因 adb 自动化点击坐标漂移未完成最终确认；TTL 设置/移除、重命名、删除键的 UI 路径经代码审查与编译验证，未逐项做自动化点击。
+- 说明：Hash 的 UI 添加字段因 adb 自动化点击坐标漂移未完成最终确认（Set/List/ZSet 添加均已验证）；「移除过期」未完成 UI 点击确认，但对应 `persistKey` 代码路径与 TTL 显示已验证。
