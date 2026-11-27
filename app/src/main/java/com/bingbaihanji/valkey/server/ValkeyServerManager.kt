@@ -198,6 +198,7 @@ class ValkeyServerManager(
             pid = newPid,
             startedAtMillis = System.currentTimeMillis(),
             restartAttempt = attempt,
+            appliedConfig = config,
         )
         logStore.appendSystem("服务已启动，pid=${newPid ?: "unknown"}")
         startMonitor()
@@ -235,6 +236,7 @@ class ValkeyServerManager(
             startedAtMillis = null,
             adopted = true,
             restartAttempt = attempt,
+            appliedConfig = config,
         )
         logStore.appendSystem("已接管正在运行的 Valkey 进程，pid=$pid")
         startMonitor()

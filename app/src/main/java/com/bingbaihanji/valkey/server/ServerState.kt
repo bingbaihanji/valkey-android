@@ -1,5 +1,7 @@
 package com.bingbaihanji.valkey.server
 
+import com.bingbaihanji.valkey.data.settings.ServerConfig
+
 enum class ServerPhase {
     STOPPED,
     STARTING,
@@ -15,6 +17,7 @@ data class ServerState(
     val startedAtMillis: Long? = null,
     val adopted: Boolean = false,
     val restartAttempt: Int = 0,
+    val appliedConfig: ServerConfig? = null,
     val errorMessage: String? = null,
 ) {
     val isRunning: Boolean
