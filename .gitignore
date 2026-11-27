@@ -24,3 +24,6 @@ app/build/
 # 上游 Valkey 源码（独立 git 仓库）
 /valkey/
 .idea/
+.kotlin/
+hs_err_pid*.log
+replay_pid*.log
