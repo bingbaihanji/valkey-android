@@ -3997,6 +3997,15 @@ git commit -m "添加实时日志页并完成真机启动验收"
 7. **构建脚本可重现**：每次构建前 `rm -rf` CMake 目录；`valkey-build-info.txt` 的 commit/describe 取自构建 worktree `$SRC_DIR` 而非源仓库 HEAD。
 8. **Kotlin 插件**：根 `build.gradle.kts` 增加 `alias(libs.plugins.kotlin.android) apply false`，解决插件已在 classpath 但版本未知的解析错误。
 
+## 审查后硬化（2026-11-27）
+
+9. **生效配置持久化**：新增 `ActiveConfigStore`（`filesDir/active-config.json`）。启动/接管成功时写入，停止或接管时优先使用，解决「保存配置但未重启」时 SHUTDOWN 用错端口/密码、以及 App 进程重启后接管误判的问题。停止等待延长到 10 秒，尽量让 RDB 保存完成。
+10. **接管失败不杀进程**：pidfile 指向存活 Valkey 但所有候选配置都 PING 失败时，保留进程与 pidfile，状态转 ERROR 并提示核对配置；同时 `startLocked` 检测到该孤儿进程会拒绝启动第二个实例。
+11. **连接池健康检查**：`testOnBorrow=true`、`testWhileIdle=true`、30 秒驱逐周期，减少服务端空闲超时导致 watchdog 误判。
+12. **通知仅本机文案**：`allowLan=false` 时通知显示 `127.0.0.1` 与「仅本机可连接」。
+13. **主线程 IO**：`LogStore.loadTail()` 改为由 ServerManager 的 IO 协程懒加载；ServerViewModel 网卡枚举改为 IO 协程初始化。
+14. **并发与异常**：`restart()` 在同一 Mutex 内完成 stop+start；启动等待期间响应 `stopRequested`；`_state` 的指标/重启计数改为 `update` 原子写；ConfigViewModel 的 `startService` 异常会显示错误而不是崩溃。
+
 ## 真机验收记录（2026-11-27，小米 10 / Android 12 / API 31）
 
 - `:app:assembleDebug` 成功，APK 35MB，内含 `lib/arm64-v8a/libvalkey-server.so`（3,681,592 字节）。

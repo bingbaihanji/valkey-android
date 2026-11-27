@@ -1118,3 +1118,19 @@ git commit -m "添加数据浏览与 CRUD 实现计划"
 | key 含 `/`、`%`、中文导致导航失败 | 已用 Base64 URL-safe 编码；若仍有问题改用共享选择状态替代路由参数 |
 | 二进制值被当作文本编辑损坏 | UI 明确提示，仅支持 UTF-8 文本；二进制请用外部客户端 |
 
+
+---
+
+## 真机验收记录（2026-11-27，小米 10 / API 31）
+
+- `:app:assembleDebug` 成功，APK 36MB，数据页替换占位页。
+- 数据页：DB 0 显示 6→7 个键，类型徽标（String/Hash/List/Set/ZSet）与 TTL 正确；DB 切换到 DB1 显示 0 键，再切回 DB0 恢复；搜索 `demo:*` 只显示 5 个匹配键。
+- 详情页：
+  - String：STRLEN 13、TTL 59 分钟、值 `hello-android`；UI 修改为 `hello-ui` 后外部 `GET` 立即读到，TTL 保持 3515 秒。
+  - Hash：HLEN 2，field1/value1、field2/value2 正确展示。
+  - List：LLEN 3，右侧插入弹窗写入 `four` 后外部 `LRANGE` 为 one/two/three/four。
+  - Set：SCARD 2，添加成员 `gamma` 后外部 `SMEMBERS` 包含 alpha/beta/gamma。
+  - ZSet：ZCARD 2，memberA/1.5、memberB/2.5 正确展示；添加 memberC/3.5 后外部 `ZRANGE` 包含 memberC。
+- 新建键：弹层默认 String，填入 `ui:new`/`hello-new` 创建成功，外部 `GET` 返回 `hello-new`，并自动进入详情页。
+- 关于页：显示 App 版本 1.0、Valkey commit b8d6a54e7、BSD-3-Clause 许可证全文（可选中复制）。
+- 说明：Hash 的 UI 添加字段因 adb 自动化点击坐标漂移未完成最终确认；TTL 设置/移除、重命名、删除键的 UI 路径经代码审查与编译验证，未逐项做自动化点击。
