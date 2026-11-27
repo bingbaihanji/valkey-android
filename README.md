@@ -55,19 +55,21 @@ Release APK（个人/侧载分发，使用 debug 证书签名，可直接安装�
 
 产物：`app/build/outputs/apk/release/app-release.apk`
 
-### 重新编译 Valkey（可选）
+### 重新编译 Valkey
 
-构建脚本会从 Valkey 源码创建干净的 git worktree、应用 Android 兼容补丁，再交叉编译并 strip：
+仓库已内置 Valkey 原生源码 `native/valkey/`（来自上游 commit `b8d6a54e7`，不含 `.git`），克隆后可直接重新编译，无需额外下载：
 
 ```bash
-git clone https://github.com/valkey-io/valkey.git valkey
-git -C valkey checkout b8d6a54e7
 ./tools/build-valkey-android.sh
 ```
 
-- 需要 `valkey/` 目录（或通过 `VALKEY_REPO` 指定）；当前补丁基于 commit `b8d6a54e7`，升级上游后需重新验证补丁。
+脚本会把 `native/valkey` 复制到 `.build/valkey-src`，应用 Android 兼容补丁，再用 NDK 交叉编译并 strip。
+
+- 版本信息：`native/VALKEY_VERSION.txt`
 - 脚本产物：`app/src/main/jniLibs/arm64-v8a/libvalkey-server.so`、`assets/licenses/VALKEY-COPYING`、`assets/valkey-build-info.txt`
 - 兼容补丁：`tools/patches/valkey-android.patch`（bionic 缺少 `pthread_cancel`、glibc 变量等适配）
+- 更新上游：用 `git archive` 从新 commit 重新导出到 `native/valkey`，更新 `native/VALKEY_VERSION.txt`，并重新验证补丁
+- 开发者也可通过 `VALKEY_REPO=/path/to/valkey-git ./tools/build-valkey-android.sh` 指向自己的上游 git 仓库（脚本会使用干净的 git worktree）
 
 ## 使用
 
@@ -112,10 +114,8 @@ daemonize no
 
 ```
 app/                     Android 应用（Kotlin + Compose）
-data/                    配置 DataStore、Jedis 客户端、数据模型
-server/                  config 生成、进程管理、watchdog、前台服务
-ui/                      服务/配置/数据/详情/日志/关于页面
-tools/                   Valkey 交叉编译脚本与补丁
+native/valkey/           内置的 Valkey 原生源码（不含 .git）
+tools/                   Valkey 交叉编译脚本与 Android 兼容补丁
 docs/superpowers/        设计文档、实现计划与真机验收记录
 ```
 

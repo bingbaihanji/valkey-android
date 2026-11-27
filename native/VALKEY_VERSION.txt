@@ -1,0 +1,5 @@
+source=https://github.com/valkey-io/valkey
+commit=b8d6a54e7
+describe=8.0.8-646-gb8d6a54e7
+exported_at=2026-11-27
+note=由 git archive 从上游指定 commit 导出，不含 .git；Android 兼容修改通过 tools/patches/valkey-android.patch 在构建时应用。

@@ -4,7 +4,22 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VALKEY_REPO="${VALKEY_REPO:-$ROOT_DIR/valkey}"
+cd "$ROOT_DIR"
+
+# 判断目录本身是否为独立 git 仓库根（native/valkey 位于项目 git 仓库内，但仍属 vendored 源码）
+is_git_root() {
+    local dir="$1"
+    local top
+    top="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null || true)"
+    [[ -n "$top" && "$(cd "$top" && pwd)" == "$(cd "$dir" && pwd)" ]]
+}
+if [[ -z "${VALKEY_REPO:-}" ]]; then
+    if [[ -d "$ROOT_DIR/native/valkey" ]]; then
+        VALKEY_REPO="$ROOT_DIR/native/valkey"
+    else
+        VALKEY_REPO="$ROOT_DIR/valkey"
+    fi
+fi
 PATCH_FILE="$ROOT_DIR/tools/patches/valkey-android.patch"
 BUILD_DIR="$ROOT_DIR/.build"
 SRC_DIR="$BUILD_DIR/valkey-src"
@@ -66,13 +81,24 @@ fi
 
 mkdir -p "$BUILD_DIR" "$JNI_DIR" "$ASSET_DIR/licenses"
 
-# 每次从干净 worktree 构建，避免污染用户源码
-if [[ -e "$SRC_DIR" ]]; then
-    git -C "$VALKEY_REPO" worktree remove --force "$SRC_DIR" 2>/dev/null || rm -rf "$SRC_DIR"
+# 每次从干净副本构建，避免污染源码。
+# 仓库内置 native/valkey（不含 .git）；若开发者通过 VALKEY_REPO 指向上游 git 仓库，则使用 worktree。
+if is_git_root "$VALKEY_REPO"; then
+    if [[ -e "$SRC_DIR" ]]; then
+        git -C "$VALKEY_REPO" worktree remove --force "$SRC_DIR" 2>/dev/null || rm -rf "$SRC_DIR"
+    fi
+    git -C "$VALKEY_REPO" worktree prune
+    git -C "$VALKEY_REPO" worktree add --detach "$SRC_DIR" "${VALKEY_COMMIT:-HEAD}"
+    BUILD_SOURCE_KIND="git"
+else
+    rm -rf "$SRC_DIR"
+    mkdir -p "$SRC_DIR"
+    cp -a "$VALKEY_REPO/." "$SRC_DIR/"
+    BUILD_SOURCE_KIND="vendored"
 fi
-git -C "$VALKEY_REPO" worktree prune
-git -C "$VALKEY_REPO" worktree add --detach "$SRC_DIR" "${VALKEY_COMMIT:-HEAD}"
-git -C "$SRC_DIR" apply --whitespace=nowarn "$PATCH_FILE"
+
+# 使用 patch 而不是 git apply：vendored 源码位于项目 git 仓库内部时，git apply 的路径解析不可靠
+(cd "$SRC_DIR" && patch -p1 --forward < "$PATCH_FILE")
 echo "已应用补丁：$PATCH_FILE"
 
 # 清理旧 CMake 缓存，保证切换 ABI/commit/工具链后不会复用过期配置
@@ -94,9 +120,17 @@ mkdir -p "$CMAKE_BUILD_DIR"
 cp "$CMAKE_BUILD_DIR/bin/valkey-server" "$JNI_DIR/libvalkey-server.so"
 chmod 644 "$JNI_DIR/libvalkey-server.so"
 
-cp "$VALKEY_REPO/COPYING" "$ASSET_DIR/licenses/VALKEY-COPYING"
-VALKEY_COMMIT_ID="$(git -C "$SRC_DIR" rev-parse --short HEAD)"
-VALKEY_DESCRIBE="$(git -C "$SRC_DIR" describe --tags --always 2>/dev/null || echo unknown)"
+cp "$SRC_DIR/COPYING" "$ASSET_DIR/licenses/VALKEY-COPYING"
+if is_git_root "$SRC_DIR"; then
+    VALKEY_COMMIT_ID="$(git -C "$SRC_DIR" rev-parse --short HEAD)"
+    VALKEY_DESCRIBE="$(git -C "$SRC_DIR" describe --tags --always 2>/dev/null || echo unknown)"
+else
+    VERSION_FILE="$ROOT_DIR/native/VALKEY_VERSION.txt"
+    VALKEY_COMMIT_ID="$(sed -n 's/^commit=//p' "$VERSION_FILE" 2>/dev/null | head -1)"
+    VALKEY_DESCRIBE="$(sed -n 's/^describe=//p' "$VERSION_FILE" 2>/dev/null | head -1)"
+    VALKEY_COMMIT_ID="${VALKEY_COMMIT_ID:-vendored}"
+    VALKEY_DESCRIBE="${VALKEY_DESCRIBE:-vendored source}"
+fi
 {
     echo "valkey_commit=$VALKEY_COMMIT_ID"
     echo "valkey_describe=$VALKEY_DESCRIBE"
